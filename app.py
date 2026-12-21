@@ -5,12 +5,9 @@ import numpy as np
 import pandas as pd
 import gradio as gr
 
-from sklearn.model_selection import train_test_split
 from langdetect import detect, LangDetectException
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.naive_bayes import MultinomialNB
 from sklearn.linear_model import LogisticRegression
-from sklearn.svm import LinearSVC
 
 warnings.filterwarnings("ignore")
 RANDOM_STATE = 42
@@ -18,10 +15,13 @@ RANDOM_STATE = 42
 URL_TRUE = "https://raw.githubusercontent.com/Reinforz/Fake-News-detection-with-ISOT-Dataset/main/True.csv"
 URL_FAKE = "https://raw.githubusercontent.com/Reinforz/Fake-News-detection-with-ISOT-Dataset/main/Fake.csv"
 
+
 def entrenar_modelos():
-    print("Cargando conjunto de datos ISOT...")
-    df_true = pd.read_csv(URL_TRUE, nrows=8000)
-    df_fake = pd.read_csv(URL_FAKE, nrows=8000)
+    """Entrena un clasificador ligero al iniciar el servicio."""
+    print("Cargando una muestra reducida del conjunto ISOT...")
+    # Muestra balanceada reducida para ajustarse a servidores con poca RAM.
+    df_true = pd.read_csv(URL_TRUE, nrows=1200)
+    df_fake = pd.read_csv(URL_FAKE, nrows=1200)
     df_true["label"] = 1
     df_fake["label"] = 0
     df = pd.concat([df_true, df_fake], ignore_index=True)
@@ -35,34 +35,20 @@ def entrenar_modelos():
     df = df[df["content"].str.len() > 40].copy()
     df = df.drop_duplicates(subset=["content"]).reset_index(drop=True)
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        df["content"], df["label"], test_size=0.20,
-        random_state=RANDOM_STATE, stratify=df["label"]
-    )
     vectorizador = TfidfVectorizer(
-        stop_words="english", max_features=30000,
-        ngram_range=(1, 2), min_df=2, max_df=0.95,
-        sublinear_tf=True
+        stop_words="english", max_features=8000,
+        ngram_range=(1, 2), min_df=2, max_df=0.98,
+        sublinear_tf=True, dtype=np.float32
     )
-    X_train_vec = vectorizador.fit_transform(X_train)
+    X_vec = vectorizador.fit_transform(df["content"])
+    modelo = LogisticRegression(
+        max_iter=250, class_weight="balanced", solver="liblinear", random_state=RANDOM_STATE
+    )
+    print("Entrenando Regresión Logística ligera...")
+    modelo.fit(X_vec, df["label"])
+    print("Modelo ligero listo.")
+    return vectorizador, modelo
 
-    modelos = {
-        "Naive Bayes": MultinomialNB(),
-        "Regresión Logística": LogisticRegression(
-            max_iter=1000, class_weight="balanced"
-        ),
-        "Linear SVM": LinearSVC(class_weight="balanced")
-    }
-    entrenados = {}
-    for nombre, modelo in modelos.items():
-        print(f"Entrenando {nombre}...")
-        modelo.fit(X_train_vec, y_train)
-        entrenados[nombre] = modelo
-
-    # El notebook original utiliza Regresión Logística en la aplicación
-    # porque necesita predict_proba para mostrar la puntuación.
-    print("Modelos listos. La aplicación utilizará Regresión Logística.")
-    return vectorizador, entrenados["Regresión Logística"]
 
 tfidf, lr_model = entrenar_modelos()
 
@@ -97,8 +83,7 @@ def traducir_es_en(texto):
         try:
             from transformers import MarianMTModel, MarianTokenizer
         except ImportError:
-            raise RuntimeError("Falta instalar transformers. Ejecuta la celda 14 "
-                               "(!pip install transformers sentencepiece sacremoses).")
+            raise RuntimeError("El traductor avanzado no está instalado en el alojamiento gratuito para ahorrar memoria. El detector de noticias sigue funcionando.")
         import torch
         nombre = "Helsinki-NLP/opus-mt-es-en"
         _trad["tok"] = MarianTokenizer.from_pretrained(nombre)
@@ -622,7 +607,7 @@ with gr.Blocks(
                 Proyecto académico que utiliza aprendizaje automático para reconocer
                 patrones textuales en noticias.
 
-                **Tecnologías:** Python · Scikit-learn · TF-IDF · Regresión Logística · MarianMT · Gradio
+                **Tecnologías:** Python · Scikit-learn · TF-IDF · Regresión Logística · Gradio. El traductor MarianMT es opcional y puede no estar disponible en alojamientos de memoria limitada.
 
                 **Datos de entrenamiento:** conjunto ISOT (noticias en inglés).
 
@@ -663,3 +648,4 @@ if __name__ == "__main__":
         server_port=int(os.environ.get("PORT", 10000)),
         debug=False
     )
+
